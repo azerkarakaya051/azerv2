@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>Virtual Closet Pro | Master v1.0</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils"></script>
+
+    <style>
+        :root { --p: #6c5ce7; --a: #00ff88; --dark: #0f0f0f; }
+        body { margin: 0; background: var(--dark); color: white; font-family: 'Inter', sans-serif; overflow: hidden; }
+        
+        .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; padding: 30px; transition: 0.5s; background: var(--dark); z-index: 100; }
+        .screen.active { display: flex; }
+
+        input { width: 100%; padding: 15px; margin: 10px 0; border-radius: 12px; border: 1px solid #333; background: #1a1a1a; color: white; outline: none; }
+        button { width: 100%; padding: 15px; background: var(--p); border: none; border-radius: 12px; color: white; font-weight: bold; cursor: pointer; margin-top: 10px; }
+        
+        /* Kamera Katmanı */
+        #camera-layer { position: fixed; inset: 0; display: none; }
+        canvas { width: 100%; height: 100%; transform: scaleX(-1); object-fit: cover; }
+        video { display: none; }
+
+        .ai-overlay { position: absolute; top: 20px; left: 20px; background: rgba(0,0,0,0.7); padding: 10px; border-radius: 10px; border: 1px solid var(--p); font-size: 10px; }
+    </style>
+</head>
+<body>
+
+    <div class="screen active" id="step1">
+        <h2>👋 Hoş Geldiniz</h2>
+        <p>Lütfen kullanıcı adı ve parola oluşturun.</p>
+        <input type="text" placeholder="Kullanıcı Adı" id="username">
+        <input type="password" placeholder="Parola" id="pass">
+        <button onclick="next('step1', 'step2')">Devam Et</button>
+    </div>
+
+    <div class="screen" id="step2">
+        <h2>📧 Doğrulama</h2>
+        <input type="email" placeholder="E-posta Adresiniz" id="mail">
+        <input type="tel" placeholder="Telefon Numaranız" id="phone">
+        <button onclick="next('step2', 'step3')">Hesabı Bağla</button>
+    </div>
+
+    <div class="screen" id="step3">
+        <h2>👤 Avatar Oluştur</h2>
+        <div style="display:flex; gap:10px;">
+            <div onclick="selectAvatar(this)" style="padding:20px; background:#222; border-radius:15px; cursor:pointer;">👨 Erkek</div>
+            <div onclick="selectAvatar(this)" style="padding:20px; background:#222; border-radius:15px; cursor:pointer;">👩 Kadın</div>
+        </div>
+        <button onclick="next('step3', 'step4')" style="margin-top:20px;">Avatarı Onayla</button>
+    </div>
+
+    <div class="screen" id="step4">
+        <h2>📏 Ölçülerinizi Girin</h2>
+        <input type="number" placeholder="Boy (cm)" id="h">
+        <input type="number" placeholder="Kilo (kg)" id="w">
+        <button onclick="startCameraFlow()">Kamerayı Başlat ve Analiz Et</button>
+    </div>
+
+    <div id="camera-layer">
+        <video id="input_video" playsinline></video>
+        <canvas id="output_canvas"></canvas>
+        <div class="ai-overlay">
+            AI DURUMU: <span id="ai-status" style="color:var(--a)">YÜKLENİYOR...</span><br>
+            BEDEN: <span id="ai-size">HESAPLANIYOR</span>
+        </div>
+        <button onclick="location.reload()" style="position:fixed; bottom:20px; right:20px; width:auto; padding:10px;">Başa Dön</button>
+    </div>
+
+<script>
+    // Navigasyon
+    function next(current, next) {
+        document.getElementById(current).classList.remove('active');
+        document.getElementById(next).classList.add('active');
+    }
+
+    function selectAvatar(el) {
+        document.querySelectorAll('#step3 div div').forEach(d => d.style.border = "none");
+        el.style.border = "2px solid var(--p)";
+    }
+
+    // Kamera ve AI Akışı
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+
+    async function startCameraFlow() {
+        document.getElementById('step4').classList.remove('active');
+        document.getElementById('camera-layer').style.display = 'block';
+        
+        initAI();
+    }
+
+    function initAI() {
+        const pose = new Pose({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+        });
+
+        pose.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence: 0.5 });
+
+        pose.onResults((results) => {
+            document.getElementById('ai-status').innerText = "TAKİP AKTİF";
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.poseLandmarks) {
+                // İskelet Çizimi
+                drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, {color: '#6c5ce7', lineWidth: 2});
+                
+                // Omuz Ölçümü ve Beden Analizi
+                const leftS = results.poseLandmarks[11];
+                const rightS = results.poseLandmarks[12];
+                const dist = Math.abs(leftS.x - rightS.x) * 100;
+                document.getElementById('ai-size').innerText = dist > 25 ? "M / L" : "S";
+            }
+            canvasCtx.restore();
+        });
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                canvasElement.width = videoElement.videoWidth;
+                canvasElement.height = videoElement.videoHeight;
+                await pose.send({image: videoElement});
+            },
+            width: 640, height: 480
+        });
+        
+        camera.start().catch(err => alert("Kamera Hatası: " + err));
+    }
+</script>
+</body>
+</html>
